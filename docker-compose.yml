@@ -1,0 +1,86 @@
+version: "3.9"
+
+services:
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlserver
+    environment:
+      SA_PASSWORD: "Password123!"
+      ACCEPT_EULA: "Y"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sql_data:/var/opt/mssql
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: "appuser"
+      RABBITMQ_DEFAULT_PASS: "StrongPass123!"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "status"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: VentaDirecta.Api/Dockerfile
+    container_name: api
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      sqlserver:
+        condition: service_started
+    ports:
+      - "5000:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=VentaDirecta;User Id=sa;Password=Password123!;TrustServerCertificate=True
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Queue=seller-import
+      - RabbitMQ__User=appuser
+      - RabbitMQ__Password=StrongPass123!
+
+  worker:
+    build:
+      context: .
+      dockerfile: VentaDirecta.Worker/Dockerfile
+    container_name: worker
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      sqlserver:
+        condition: service_started
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=VentaDirecta;User Id=sa;Password=Password123!;TrustServerCertificate=True
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Queue=seller-import
+      - RabbitMQ__User=appuser
+      - RabbitMQ__Password=StrongPass123!
+
+  blazor:
+    build:
+      context: .
+      dockerfile: VentaDirecta.Blazor/Dockerfile
+    container_name: blazor
+    depends_on:
+      - api
+    ports:
+      - "5001:8080"
+    environment:
+      - Api__BaseUrl=http://api:8080/
+      - ASPNETCORE_ENVIRONMENT=Development
+    volumes:
+      - ./data-protection:/keys
+
+volumes:
+  sql_data:

@@ -1,0 +1,224 @@
+﻿@page "/"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using MudBlazor
+@inject IDialogService _dialogService
+@inject ISnackbar Snackbar
+@inject IHttpClientFactory HttpClientFactory
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="mt-6">
+    <MudText Typo="Typo.h4" Class="mb-4">Gestión de Vendedores</MudText>
+
+    <MudTabs Elevation="2" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-6">
+
+        @* PESTAÑA 1: LISTADO Y BÚSQUEDA *@
+        <MudTabPanel Text="Lista de Vendedores">
+            <MudPaper Class="pa-4 mb-4" Elevation="0">
+                <MudGrid>
+                    <MudItem xs="12" sm="8">
+                        <MudTextField @bind-Value="search"
+                                      Label="Buscar por nombre o email"
+                                      Variant="Variant.Outlined"
+                                      Adornment="Adornment.Start"
+                                      AdornmentIcon="@Icons.Material.Filled.Search" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4" Class="d-flex align-center">
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   OnClick="Load"
+                                   FullWidth="true"
+                                   Style="height:55px;">
+                            Buscar
+                        </MudButton>
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+
+            <MudTable Items="sellers" Hover="true" Breakpoint="Breakpoint.Sm">
+                <HeaderContent>
+                    <MudTh>Nombre</MudTh>
+                    <MudTh>Email</MudTh>
+                    <MudTh>Teléfono</MudTh>
+                    <MudTh>Acciones</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Nombre">@context.FullName</MudTd>
+                    <MudTd DataLabel="Email">@context.Email</MudTd>
+                    <MudTd DataLabel="Teléfono">@context.Phone</MudTd>
+                    <MudTd DataLabel="Acciones">
+
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                       Color="Color.Info"
+                                       OnClick="@(() => BeginEdit(context))" />
+
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                       Color="Color.Error"
+                                       OnClick="@(() => ConfirmDelete(context))" />
+                    </MudTd>
+                </RowTemplate>
+            </MudTable>
+        </MudTabPanel>
+
+        @* PESTAÑA 2: CREAR NUEVO *@
+        <MudTabPanel Text="Nuevo Vendedor">
+            <MudText Typo="Typo.h6" Class="mb-3">Registrar Vendedor</MudText>
+            <MudForm @ref="createForm">
+                <MudGrid>
+                    <MudItem xs="12" md="4">
+                        <MudTextField @bind-Value="newFullName" Label="Nombre Completo" Required="true" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudTextField @bind-Value="newEmail" Label="Email" Required="true" Validation="@(new Func<string, string?>(ValidateEmail))" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudTextField @bind-Value="newPhone" Label="Teléfono" Required="true" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12">
+                        <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="CreateSeller" Disabled="isCreating" StartIcon="@Icons.Material.Filled.Save">
+                            @(isCreating ? "Procesando..." : "Crear Vendedor")
+                        </MudButton>
+                    </MudItem>
+                </MudGrid>
+            </MudForm>
+        </MudTabPanel>
+
+
+        <MudTabPanel Text="Carga Masiva (Excel)">
+            <InputFile id="fileInput" OnChange="UploadFile" hidden />
+            <MudButton HtmlTag="label" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.CloudUpload" for="fileInput">
+                Elegir Archivo Excel
+            </MudButton>
+            @if (!string.IsNullOrWhiteSpace(uploadStatus))
+            {
+                <MudAlert Severity="Severity.Success" Class="mt-3">@uploadStatus</MudAlert>
+            }
+        </MudTabPanel>
+    </MudTabs>
+</MudContainer>
+
+
+<MudDialog @bind-Visible="editing" Options="new DialogOptions { FullWidth = true, CloseButton = true }">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Editar Vendedor</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudTextField Label="Nombre" @bind-Value="editFullName" Variant="Variant.Outlined" />
+            <MudTextField Label="Email" @bind-Value="editEmail" Variant="Variant.Outlined" />
+            <MudTextField Label="Teléfono" @bind-Value="editPhone" Variant="Variant.Outlined" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => { editing = false; })">Cancelar</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="SaveEdit">Guardar</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    List<SellerDto> sellers = new();
+    string search = "";
+    string newFullName = "";
+    string newEmail = "";
+    string newPhone = "";
+    string? uploadStatus;
+    MudForm? createForm;
+    bool isCreating = false;
+
+    bool editing = false;
+    Guid editId;
+    string editFullName = "";
+    string editEmail = "";
+    string editPhone = "";
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        try
+        {
+            var client = HttpClientFactory.CreateClient("Api");
+            var response = await client.GetFromJsonAsync<global::VentaDirecta.Application.DTOs.PagedResponse<SellerDto>>
+                ($"api/sellers?search={search}&page=1&pageSize=10");
+            sellers = response?.Items.ToList() ?? new();
+            StateHasChanged();
+        }
+        catch (Exception) { Snackbar.Add("Error al cargar", Severity.Error); }
+    }
+
+    async Task BeginEdit(SellerDto s)
+    {
+        Console.WriteLine($"Editando a: {s.FullName}"); 
+
+        editId = s.Id;
+        editFullName = s.FullName;
+        editEmail = s.Email;
+        editPhone = s.Phone;
+
+        editing = true;
+
+      
+        await InvokeAsync(() =>
+        {
+            StateHasChanged();
+        });
+    }
+
+    async Task SaveEdit()
+    {
+        var client = HttpClientFactory.CreateClient("Api");
+        var req = new global::VentaDirecta.Application.DTOs.UpdateSellerRequest { FullName = editFullName, Email = editEmail, Phone = editPhone };
+        var res = await client.PutAsJsonAsync($"api/sellers/{editId}", req);
+        if (res.IsSuccessStatusCode)
+        {
+            editing = false;
+            Snackbar.Add("Actualizado", Severity.Success);
+            await Load();
+        }
+    }
+
+
+    async Task CreateSeller()
+    {
+        await createForm!.Validate();
+        if (!createForm.IsValid) return;
+        isCreating = true;
+        var client = HttpClientFactory.CreateClient("Api");
+        var req = new global::VentaDirecta.Application.DTOs.CreateSellerRequest { FullName = newFullName, Email = newEmail, Phone = newPhone };
+        var res = await client.PostAsJsonAsync("api/sellers", req);
+        if (res.IsSuccessStatusCode) { Snackbar.Add("Creado", Severity.Success); newFullName = newEmail = newPhone = ""; await Load(); }
+        isCreating = false;
+    }
+
+    string? ValidateEmail(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return "Email requerido";
+        if (!email.Contains("@")) return "Email inválido";
+        return null;
+    }
+
+    async Task UploadFile(InputFileChangeEventArgs e)
+    {
+        uploadStatus = "Subiendo...";
+        StateHasChanged();
+        try
+        {
+            var client = HttpClientFactory.CreateClient("Api");
+            using var content = new MultipartFormDataContent();
+            var fileContent = new StreamContent(e.File.OpenReadStream(50_000_000));
+            content.Add(fileContent, "file", e.File.Name);
+            var res = await client.PostAsync("api/sellers/bulk-upload", content);
+            if (res.IsSuccessStatusCode) { uploadStatus = "¡Éxito!"; await Load(); }
+        }
+        catch (Exception ex) { uploadStatus = "Error"; }
+    }
+
+    async Task ConfirmDelete(SellerDto s)
+    {
+        bool? result = await _dialogService.ShowMessageBox("Confirmar", $"¿Eliminar a {s.FullName}?", "Eliminar", "Cancelar");
+        if (result == true)
+        {
+            var client = HttpClientFactory.CreateClient("Api");
+            var res = await client.DeleteAsync($"api/sellers/{s.Id}");
+            if (res.IsSuccessStatusCode) { await Load(); Snackbar.Add("Eliminado", Severity.Info); }
+        }
+    }
+}
